@@ -55,6 +55,13 @@ def validate_config(config):
                 or "sync-control" in (source, target) or target in seen or target in mapping):
             raise SyncBlocked("分支映射非法、重复、成链或触及控制分支。")
         seen.add(target)
+    excluded = config.get("excluded_branches", [])
+    forbidden = {config["primary"], "sync-control"} | set(mapping) | set(mapping.values())
+    if (not isinstance(excluded, list) or len(excluded) > 64
+            or any(not isinstance(branch, str) or not valid_ref("refs/heads/" + branch)
+                   or branch in forbidden for branch in excluded)
+            or len(set(excluded)) != len(excluded)):
+        raise SyncBlocked("排除分支必须是精确且不重复的名称，不能排除主分支、控制分支或映射引用。")
     preserved = config.get("preserved_tags", {})
     if not isinstance(preserved, dict):
         raise SyncBlocked("保留标签配置无效。")
@@ -114,6 +121,7 @@ def make_plan(config, source, target, store, managed_refs=None):
     if "refs/heads/sync-control" in source and not config.get("prune_deleted_branches"):
         raise SyncBlocked("上游占用 sync-control，不能覆盖控制分支。")
     mapping, preserved = config.get("branch_map", {}), config.get("preserved_tags", {})
+    excluded = {"refs/heads/" + name for name in config.get("excluded_branches", [])}
     for tag, pair in preserved.items():
         ref = "refs/tags/" + tag
         if [target.get(ref), source.get(ref)] != pair:
@@ -130,8 +138,15 @@ def make_plan(config, source, target, store, managed_refs=None):
             dest = "refs/heads/" + mapping.get(branch, branch)
         if dest in destinations:
             raise SyncBlocked("同步目的引用重复。")
-        destinations.add(dest)
         old = target.get(dest)
+        if ref in excluded:
+            # Keep target history, including namespace protection. A source-only
+            # excluded ref must not reserve a destination that we will never create.
+            if old:
+                destinations.add(dest)
+            decisions.append({"source": ref, "target": dest, "old": old, "new": sha, "action": "excluded"})
+            continue
+        destinations.add(dest)
         if old == sha:
             decision = "equal"
         elif ref.startswith("refs/tags/") and old:
@@ -163,7 +178,7 @@ def make_plan(config, source, target, store, managed_refs=None):
         for ref, sha in (managed_refs or {}).items():
             if not valid_ref(ref) or not valid_sha(sha):
                 raise SyncBlocked("成功同步基线无效，不能清理分支。")
-            if ref.startswith("refs/heads/") and ref not in source:
+            if ref.startswith("refs/heads/") and ref not in source and ref not in excluded:
                 if target.get(ref) != sha:
                     raise SyncBlocked("待清理分支已被其他操作改变：" + ref)
                 deletes[ref] = sha
@@ -175,6 +190,7 @@ def make_plan(config, source, target, store, managed_refs=None):
         if any("/".join(parts[:index]) in names for index in range(2, len(parts))):
             raise SyncBlocked("目标引用存在目录/文件名称冲突。")
     return {"updates": updates, "deletes": deletes, "decisions": decisions,
+            "excluded_branches": sorted(config.get("excluded_branches", [])),
             "target_only": sorted(set(target) - destinations - set(deletes)), "source": source, "target": target}
 
 

@@ -184,7 +184,8 @@ def run_cycle(db, client, store_type=GitStore, cancelled=lambda: False, only_req
                 if dry or plan["updates"] or plan.get("deletes"):
                     log_event(db, row["id"], "check" if dry else "synced",
                               f"{'只读预览' if dry else '同步已核对'}：{len(plan['updates'])} 个安全更新，"
-                              f"清理 {len(plan.get('deletes', {}))} 个过期分支，保留 {len(plan['target_only'])} 个目标独有引用。")
+                              f"清理 {len(plan.get('deletes', {}))} 个过期分支，保留 {len(plan['target_only'])} 个目标独有引用。"
+                              + (f"明确排除 {len(plan['excluded_branches'])} 个分支，保留其目标版本。" if plan.get("excluded_branches") else ""))
             except Exception as error:
                 message = str(error) if isinstance(error, SyncBlocked) else failure_summary(error)
                 if intent_saved:

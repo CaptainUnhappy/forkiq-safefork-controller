@@ -64,6 +64,57 @@ class MemoryStore:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_exclusions_require_exact_non_primary_unmapped_names(self):
+        for names in (None, "topic", ["topic", "topic"], ["*"], ["main"], ["sync-control"],
+                      ["x..y"], [None], [{}], ["topic"] * 65):
+            with self.subTest(names=names), self.assertRaises(SyncBlocked):
+                validate_config(config(excluded_branches=names))
+        for name in ("topic", "kept"):
+            with self.assertRaises(SyncBlocked):
+                validate_config(config(branch_map={"topic": "kept"}, excluded_branches=[name]))
+        validate_config(config(excluded_branches=["topic/nested"]))
+
+    def test_excluded_divergence_keeps_target_and_other_refs_sync(self):
+        ref = "refs/heads/topic"
+        store = MemoryStore()
+        store.state["source"].update({ref: C, "refs/tags/v1": B})
+        store.state["target"][ref] = A
+        store.is_ancestor.side_effect = lambda old, new: (old, new) == (A, B)
+        plan = synchronize(config(excluded_branches=["topic"]), store, lambda: None, dry_run=False)
+        self.assertEqual(plan["updates"], {MAIN: B, "refs/tags/v1": B})
+        self.assertEqual(store.state["target"][ref], A)
+        self.assertEqual(store.archived[ref], A)
+        self.assertEqual(plan["excluded_branches"], ["topic"])
+        self.assertEqual(next(d for d in plan["decisions"] if d["source"] == ref)["action"], "excluded")
+
+    def test_excluded_missing_branch_is_not_created_or_pruned(self):
+        ref, ordinary = "refs/heads/topic", "refs/heads/old"
+        cfg = config(excluded_branches=["topic"], prune_deleted_branches=True)
+        plan = make_plan(cfg, {MAIN: A, ref: C}, {MAIN: A}, MemoryStore())
+        self.assertEqual(plan["updates"], {})
+        plan = make_plan(cfg, {MAIN: A}, {MAIN: A, ref: B, ordinary: C}, MemoryStore(),
+                         managed_refs={ref: B, ordinary: C})
+        self.assertEqual(plan["deletes"], {ordinary: C})
+        self.assertIn(ref, plan["target_only"])
+
+    def test_excluded_target_still_protects_namespace(self):
+        with self.assertRaisesRegex(SyncBlocked, "名称冲突"):
+            make_plan(config(excluded_branches=["topic"]),
+                      {MAIN: A, "refs/heads/topic/nested": B},
+                      {MAIN: A, "refs/heads/topic": C}, MemoryStore())
+
+    def test_exclusions_do_not_relax_other_branch_or_tag_guards(self):
+        for ref in (MAIN, "refs/heads/other", "refs/tags/v1"):
+            store = MemoryStore()
+            store.state["source"][MAIN] = A
+            store.state["source"][ref] = B
+            store.state["target"][ref] = A
+            store.is_ancestor.return_value = False
+            with self.subTest(ref=ref), self.assertRaises(SyncBlocked):
+                synchronize(config(excluded_branches=["topic"]), store, lambda: None, dry_run=False)
+            self.assertEqual(store.writes, [])
+            self.assertEqual(store.archived, {})
+
     def test_remote_ref_read_retries_only_classified_transient_errors(self):
         store = GitStore("unused", "source/repo", "target/repo")
         store.run = Mock(side_effect=[TransientGitRead("network"), (0, B + "\t" + MAIN + "\n")])
@@ -332,6 +383,32 @@ class RealGitTests(unittest.TestCase):
 
     def store(self):
         return self.Store(self.root, "unused/source", "unused/target")
+
+    def test_excluded_real_divergence_preserves_remote_and_archive(self):
+        ref = "refs/heads/topic"
+        self.git(self.source, "checkout", "-b", "topic")
+        old = self.commit("target topic")
+        self.git(self.source, "push", str(self.target), "topic:topic")
+        self.git(self.source, "checkout", "--detach", self.a)
+        new = self.commit("different source topic")
+        self.git(self.source, "branch", "-f", "topic", new)
+        self.git(self.source, "checkout", "main")
+        main = self.commit("safe main update")
+        self.git(self.source, "tag", "-a", "v1", "-m", "annotated")
+        tag = self.git(self.source, "rev-parse", "refs/tags/v1")
+        cfg = config(excluded_branches=["topic"], prune_deleted_branches=True)
+        with self.store() as store:
+            plan = synchronize(cfg, store, lambda: None, dry_run=False)
+            expected = {MAIN: main, ref: old, "refs/tags/v1": tag}
+            self.assertEqual(store.refs("target"), expected)
+            self.assertEqual(store.archive_refs(cfg), expected)
+            self.assertEqual(plan["deletes"], {})
+        self.git(self.source, "branch", "-D", "topic")
+        with self.store() as store:
+            plan = synchronize(cfg, store, lambda: None, dry_run=False, managed_refs=expected)
+            self.assertEqual(plan["deletes"], {})
+            self.assertEqual(store.refs("target"), expected)
+            self.assertEqual(store.archive_refs(cfg), expected)
 
     def test_conflict_evidence_counts_real_git_without_writing(self):
         from app.gitstore import HistoryConflict

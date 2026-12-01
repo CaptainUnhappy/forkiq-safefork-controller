@@ -72,6 +72,24 @@ class WebTests(unittest.TestCase):
         self.assertIn("独立公开备份", text)
         self.assertNotIn("经授权独立私有备份", text)
 
+    def test_excluded_branch_labels_show_preserved_target_not_source_as_result(self):
+        self.login()
+        key = self.repo()
+        old, new = "a" * 40, "b" * 40
+        plan = dict(checked_at=utcnow(), excluded_branches=["topic"], target_only=[],
+                    decisions=[dict(source="refs/heads/topic", target="refs/heads/topic",
+                                    old=old, new=new, action="excluded")])
+        self.db.run("UPDATE repositories SET mode='safefork',status='synced',config_json=?,plan_json=? WHERE id=?",
+                    (json.dumps(config(excluded_branches=["topic"])), json.dumps(plan), key))
+        text = self.client.get(f"/repos/{key}").text
+        self.assertIn('id="excluded-branches"', text)
+        self.assertIn("不自动更新、创建或删除", text)
+        self.assertIn(f"<code>{old}</code><br>上游：<code>{new}</code>", text)
+        listing = self.client.get("/repos").text
+        self.assertIn("已同步 · 排除 1 分支", listing)
+        self.assertIn(f'/repos/{key}#excluded-branches', listing)
+        self.assertIn("不代表全部引用与上游一致", listing)
+
     def test_protection_warning_is_consistent_across_list_detail_and_events(self):
         self.login()
         key = self.repo()

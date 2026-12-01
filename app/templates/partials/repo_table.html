@@ -16,6 +16,7 @@
       <div class="version-line pair-upstream">{{ version_chip(r.version_snapshot.source, none if r.version_snapshot.from_conflict else r.upstream_tag, none if r.version_snapshot.from_conflict else r.upstream_commit_at, side='上游') }}</div>
     </div>
       <div class="repo-snapshot">{{ r.version_snapshot.label }}{% if r.version_snapshot.at %} · {{ timestamp(r.version_snapshot.at) }}{% endif %}{% if r.status != 'synced' %} · 非实时状态{% endif %}</div>
+      {% if r.excluded_branches %}<div class="repo-snapshot"><a href="{{ base_path }}/repos/{{ r.id }}#excluded-branches">{{ r.excluded_branches|length }} 个分支已排除</a> · 保留目标版本</div>{% endif %}
       {% if r.conflict %}
       <div class="conflict-summary">
         {{ '冲突分支' if r.conflict.kind == 'branch' else '冲突标签' }}：<a href="{{ base_path }}/repos/{{ r.id }}#conflict-details"><code>{{ r.conflict.target_ref }}</code></a>

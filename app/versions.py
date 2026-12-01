@@ -11,6 +11,7 @@ commits upstream does not (its own Actions or local work) while every upstream
 commit is already inside it, so nothing needs syncing; "落后上游" means upstream
 has commits the fork lacks.
 """
+import json
 from .errors import protection_notice
 from .diagnostics import view as conflict_view, snapshot
 
@@ -38,6 +39,15 @@ def _field(repo, key):
     return value
 
 
+def excluded_branches(repo):
+    try:
+        plan = json.loads(_field(repo, "plan_json") or "null")
+        names = plan.get("excluded_branches", []) if isinstance(plan, dict) else []
+        return names if isinstance(names, list) and all(isinstance(n, str) for n in names) else []
+    except (ValueError, TypeError):
+        return []
+
+
 def version_verdict(repo):
     """Compare the recorded fork head with the upstream head.
 
@@ -55,6 +65,10 @@ def version_verdict(repo):
                 "title": notice["summary"] + notice["action"]}
     if _field(repo, "mode") == "safefork":
         if repo["status"] == "synced":
+            excluded = excluded_branches(repo)
+            if excluded:
+                return {"kind": "warning", "text": f"已同步 · 排除 {len(excluded)} 分支", "sha": upstream,
+                        "title": "受管引用已核对；明确排除的分支保留目标版本，不代表全部引用与上游一致。"}
             return {"kind": "same", "text": "引用已核对", "sha": upstream,
                     "title": "最近一次同步已核对所有受管引用；保留差异请查看详情。"}
         return {"kind": "unsynced", "text": "查看引用计划", "sha": upstream,
@@ -138,5 +152,6 @@ def annotate(rows):
         item["fork_tone"] = fork_tone(verdict)
         item["conflict"] = conflict_view(item)
         item["version_snapshot"] = snapshot(item, item["conflict"])
+        item["excluded_branches"] = excluded_branches(item)
         annotated.append(item)
     return annotated
