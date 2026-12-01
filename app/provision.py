@@ -6,7 +6,7 @@ from pathlib import Path
 from .db import utcnow, log_event
 from .engine import parse_repo, app_client_from_settings, client_from_settings, verify_live, RETRY_DELAYS, retry_message
 from .github import AuthError, RateLimited
-from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, process_lock
+from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, PreparationTimeout, process_lock
 from .oauth import OAuthStore, authorized_client, installation_owner
 from .safefork import validate_identity, synchronize
 
@@ -215,7 +215,7 @@ def run_jobs(db, client, cancelled=lambda: False, store_type=GitStore):
             log_event(db, job["repo_id"], "synced", "公开 SafeFork 已创建，完整保存与引用核对通过，已启用自动同步。")
         except Exception as error:
             message = str(error) if isinstance(error, (SyncBlocked, AuthError, RateLimited)) else "创建检查未完成，请核对授权、网络和容量后继续；未自动删除仓库。"
-            if isinstance(error, RemoteReadUnavailable) and not cancelled():
+            if isinstance(error, (RemoteReadUnavailable, PreparationTimeout)) and not cancelled():
                 with db.transaction() as conn:
                     live = conn.execute("SELECT * FROM creation_jobs WHERE id=?", (job["id"],)).fetchone()
                     repo = conn.execute("SELECT * FROM repositories WHERE id=?", (job.get("repo_id"),)).fetchone()

@@ -8,7 +8,7 @@ from pathlib import Path
 from .db import DB, insert_repository, log_event, utcnow
 from .errors import failure_summary
 from .github import AuthError, GitHub
-from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, process_lock
+from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, PreparationTimeout, process_lock
 from .safefork import repo_name, synchronize, validate_config, validate_identity
 
 RETRY_DELAYS = (60, 300, 900, 1800, 3600)
@@ -190,7 +190,7 @@ def run_cycle(db, client, store_type=GitStore, cancelled=lambda: False, only_req
                     from .reconcile import queue_check
                     if queue_check(db, row, connection, error, cancelled):
                         continue
-                if isinstance(error, RemoteReadUnavailable) and not dry and not intent_saved and not cancelled():
+                if isinstance(error, (RemoteReadUnavailable, PreparationTimeout)) and not dry and not intent_saved and not cancelled():
                     count = row["retry_count"]
                     with db.transaction() as conn:
                         current = tuple(db.get_setting(k) for k in ("github_app_id", "github_installation_id", "github_pem_path"))

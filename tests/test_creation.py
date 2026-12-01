@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from app.db import DB
 from app import oauth, provision
 from app.github import GitHub
-from app.gitstore import SyncBlocked, RemoteReadUnavailable
+from app.gitstore import SyncBlocked, RemoteReadUnavailable, PreparationTimeout
 from test_safefork import config, metadata, MemoryStore, MAIN, A, B
 REAL_PUBLIC_SOURCE = provision.public_source
 
@@ -160,6 +160,21 @@ class CreationTests(unittest.TestCase):
         self.oauth.create_fork.assert_called_once()
         self.oauth.isolate.assert_called_once_with("owner/project-SafeFork")
         self.assertEqual(self.enqueue(), job)
+
+    def test_preparation_timeout_retries_sync_without_recreating_repository(self):
+        self.enqueue()
+        self.store.seed_archive = Mock(side_effect=PreparationTimeout("fsck timeout"))
+        with patch("app.provision.time.time", return_value=1000):
+            self.run_job()
+        row = self.db.one("SELECT * FROM creation_jobs")
+        self.assertEqual((row["status"], row["phase"], row["next_retry_at"]), ("retrying", "registered", 1060))
+        self.assertEqual(self.store.writes, [])
+        self.store.seed_archive = lambda cfg: None
+        with patch("app.provision.time.time", return_value=1060):
+            self.run_job()
+        self.assertEqual(self.db.one("SELECT status FROM creation_jobs")[0], "complete")
+        self.oauth.create_fork.assert_called_once()
+        self.oauth.isolate.assert_called_once()
 
     def test_name_occupied_never_queues_or_changes_existing_repository(self):
         self.remote = self.target

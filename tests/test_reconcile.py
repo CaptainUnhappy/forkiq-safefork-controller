@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from app.db import DB, insert_repository
 from app.engine import run_cycle
-from app.gitstore import PushNetworkError, RemoteReadUnavailable, SyncBlocked, git_error_category
+from app.gitstore import PushNetworkError, RemoteReadUnavailable, PreparationTimeout, SyncBlocked, git_error_category
 from test_safefork import A, B, C, MAIN, MemoryStore, config, metadata
 
 
@@ -122,6 +122,19 @@ class ReconcileTests(unittest.TestCase):
             self.cycle(at); at = self.row()["next_retry_at"]
         self.store.push.assert_called_once()
         self.assertEqual((self.row()["status"],self.row()["next_retry_at"]),("needs_attention",0))
+
+    def test_archive_read_timeout_delays_verification_without_repeating_push(self):
+        self.fail_push(applied=True)
+        saved_read = self.store.archive_refs
+        self.store.archive_refs = Mock(side_effect=PreparationTimeout("fsck timeout"))
+        self.cycle(1060)
+        self.assertEqual(self.row()["status"], "verifying")
+        self.assertEqual(self.row()["next_retry_at"], 1360)
+        self.store.push.assert_called_once()
+        self.store.archive_refs = saved_read
+        self.cycle(1360)
+        self.assertEqual(self.row()["status"], "synced")
+        self.store.push.assert_called_once()
 
     def test_repeated_unwritten_network_failures_exhaust_shared_budget(self):
         self.store.push = Mock(side_effect=PushNetworkError("network"))

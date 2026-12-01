@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .db import utcnow
 from .errors import failure_summary
-from .gitstore import GitStore, PushNetworkError, RemoteReadUnavailable, SyncBlocked
+from .gitstore import GitStore, PushNetworkError, RemoteReadUnavailable, PreparationTimeout, SyncBlocked
 from .safefork import validate_config, valid_ref, valid_sha
 
 DELAYS = (60, 300, 900, 1800, 3600)
@@ -145,7 +145,7 @@ def reconcile(db, row, client, store_type=GitStore, cancelled=lambda: False):
     except Exception as error:
         if cancelled():
             return
-        if isinstance(error, RemoteReadUnavailable) and row["retry_count"] < len(DELAYS):
+        if isinstance(error, (RemoteReadUnavailable, PreparationTimeout)) and row["retry_count"] < len(DELAYS):
             count = row["retry_count"] + 1
             message = "只读推送结果核验暂不可用，延迟继续核验；未重复推送。" + str(error)
             _change(db, row, dict(next_retry_at=time.time() + DELAYS[count - 1], retry_count=count,

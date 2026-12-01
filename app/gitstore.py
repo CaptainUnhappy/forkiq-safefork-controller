@@ -27,6 +27,10 @@ class RemoteReadUnavailable(SyncBlocked):
     """Bounded read attempts exhausted; the caller must check its write intent."""
 
 
+class PreparationTimeout(SyncBlocked):
+    """Local read/scratch timeout; retry a fresh plan only before durable writes."""
+
+
 class PushNetworkError(SyncBlocked):
     """Uncertain network write result; only a durable full-ref reconciliation may recover."""
 
@@ -239,7 +243,21 @@ class GitStore:
                     raise RemoteReadUnavailable("Git 只读拉取超时，本轮读取未完成。") from None
                 if operation == "push" and side == "target":
                     raise PushNetworkError("目标推送超时（network）；结果须完整回读核验。") from None
-                message = "Git 操作超时；若已推送，须核对远端结果后再恢复。"
+                # This allowlist describes effects, not just the transport. The caller
+                # still gates retries on its durable-write latch. Never replay a command
+                # here: abandon scratch state and revalidate a completely new plan.
+                reads = ("fsck", "for-each-ref", "rev-parse", "merge-base", "ls-tree")
+                read_only = operation in reads and "--lost-found" not in args
+                scratch = (args == ("init", "--bare") or args == ("update-ref", "--stdin")
+                           or (args[0] == "fetch" and local)
+                           or (args[:4] == ("clone", "--local", "--bare", "--no-hardlinks")
+                               and len(args) == 6 and Path(args[-1]).parent == self.path))
+                if side is None and (read_only or scratch):
+                    raise PreparationTimeout("Git 本地检查或临时准备超时（" + operation
+                                             + "，" + str(timeout) + " 秒）；本轮未完成。") from None
+                label = operation if operation in reads + ("init", "fetch", "clone", "update-ref", "symbolic-ref", "push", "ls-remote") else "unknown"
+                stage = {"source": "来源", "target": "目标"}.get(side, "本地持久保存或未知操作")
+                message = "Git 操作超时（" + stage + " " + label + "，" + str(timeout) + " 秒）；结果须核对，保持停写。"
                 raise SyncBlocked(message) from None
             if code not in allowed:
                 errors.seek(0)
