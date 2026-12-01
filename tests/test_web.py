@@ -105,6 +105,26 @@ class WebTests(unittest.TestCase):
         self.assertIn("上游不可用", page)
         self.assertNotIn("上游已删除", page)
 
+    def test_conflict_ref_counts_and_snapshot_do_not_grant_resume(self):
+        from test_diagnostics import evidence
+        csrf = self.login()
+        key = self.repo()
+        data = evidence()
+        self.db.run("UPDATE repositories SET config_json=?,diagnostic_json=?,status='needs_attention',review_required=1,last_error='不是快进：refs/heads/topic；保留目标历史，未写入任何引用。' WHERE id=?", (data["config_json"], data["diagnostic_json"], key))
+        before = dict(self.db.one("SELECT * FROM repositories WHERE id=?", (key,)))
+        for path in ("/repos", "/partials/repos", f"/repos/{key}"):
+            page = self.client.get(path).text
+            self.assertIn("refs/heads/topic", page)
+            self.assertIn("你的仓库独有提交", page)
+            self.assertIn("上游独有提交", page)
+            self.assertIn('datetime="2026-01-02T03:04:05+00:00"', page)
+            self.assertIn("历史保护", page)
+        page = self.client.get(f"/repos/{key}").text
+        self.assertNotIn("确认计划并启用同步", page)
+        self.assertIn("双方历史已分叉", page)
+        self.assertEqual(self.client.post(f"/repos/{key}/resume", data={"csrf": csrf, "review": main.review_token(data["diagnostic_json"])}).status_code, 409)
+        self.assertEqual(dict(self.db.one("SELECT * FROM repositories WHERE id=?", (key,))), before)
+
     def test_retry_status_time_and_pause_cancellation_are_visible(self):
         csrf = self.login()
         repo = self.repo()

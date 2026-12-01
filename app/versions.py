@@ -12,6 +12,7 @@ commit is already inside it, so nothing needs syncing; "落后上游" means upst
 has commits the fork lacks.
 """
 from .errors import protection_notice
+from .diagnostics import view as conflict_view, snapshot
 
 
 def _count(repo, key):
@@ -135,5 +136,7 @@ def annotate(rows):
         verdict = version_verdict(item)
         item["verdict"] = verdict
         item["fork_tone"] = fork_tone(verdict)
+        item["conflict"] = conflict_view(item)
+        item["version_snapshot"] = snapshot(item, item["conflict"])
         annotated.append(item)
     return annotated

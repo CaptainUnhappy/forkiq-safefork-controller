@@ -144,6 +144,12 @@ tr:hover td { background: var(--surface); }
 .pair-name { overflow-wrap: anywhere; }
 .pair-name.pair-local { font-weight: 500; }
 .version-line { margin-top: 4px; }
+.repo-snapshot { margin-top: 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.conflict-summary { margin-top: 8px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.conflict-summary code { color: var(--amber); }
+.conflict-details .kv dd { min-width: 0; overflow-wrap: anywhere; }
+.conflict-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0 8px; font-variant-numeric: tabular-nums; }
+.conflict-counts strong { color: var(--amber); }
 .version-chip { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* 逐字折行会让短 SHA 失去可读性：每个片段整体换行，不在片段内部断开。 */
 .version-chip > span { white-space: nowrap; }

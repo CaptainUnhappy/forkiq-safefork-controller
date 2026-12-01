@@ -74,6 +74,37 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(row["last_success_at"])
         self.assertEqual(self.store.writes, [])
 
+    def test_conflict_diagnostic_is_not_a_plan_or_new_success_snapshot(self):
+        self.add(enabled=0, review=1, dry=1)
+        old_time = "2026-01-01T00:00:00+00:00"
+        self.db.run("UPDATE repositories SET snapshot_at=?,fork_sha=?,upstream_sha=?", (old_time, A, A))
+        self.store.is_ancestor.return_value = False
+        self.store.history_difference = Mock(return_value={"target_only": 1, "source_only": 2, "common_ancestor": True})
+        self.cycle()
+        row = self.row()
+        diagnostic = json.loads(row["diagnostic_json"])
+        self.assertEqual((row["enabled"], row["review_required"], row["plan_json"]), (0, 1, None))
+        self.assertEqual((row["fork_sha"], row["upstream_sha"], row["snapshot_at"]), (A, A, old_time))
+        self.assertEqual((diagnostic["target_ref"], diagnostic["target_only"], diagnostic["source_only"]), (MAIN, 1, 2))
+        self.assertEqual(self.store.writes, [])
+        self.db.run("UPDATE repositories SET dry_run_requested=1")
+        self.store.is_ancestor.return_value = True
+        self.cycle()
+        self.assertIsNone(self.row()["diagnostic_json"])
+        self.assertEqual(self.row()["snapshot_at"], self.row()["last_check_at"])
+        self.assertEqual(self.row()["enabled"], 0)
+
+    def test_counting_failure_does_not_replace_or_relax_history_protection(self):
+        self.add()
+        self.store.is_ancestor.return_value = False
+        self.store.history_difference = Mock(side_effect=RuntimeError("secret-fixture"))
+        self.cycle()
+        row = self.row()
+        self.assertEqual((row["enabled"], row["review_required"]), (0, 1))
+        self.assertIn("不是快进", row["last_error"])
+        self.assertIsNone(json.loads(row["diagnostic_json"])["target_only"])
+        self.assertNotIn("secret-fixture", row["diagnostic_json"] + row["last_error"])
+
     def test_success_requires_persisted_latch_then_reenables(self):
         self.add()
         push = self.store.push

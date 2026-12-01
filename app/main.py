@@ -531,6 +531,7 @@ def repo_detail(request: Request, repo_id: int):
         return JSONResponse({"error": "仓库不存在"}, status_code=404)
     return render(request, "repo_detail.html", repo=repo,
                   config=json.loads(repo["config_json"] or "null"), plan=json.loads(repo["plan_json"] or "null"),
+                  display=annotate([repo])[0],
                   review=review_token(repo["plan_json"]),
                   events=db.all("SELECT * FROM events WHERE repo_id=? ORDER BY id DESC LIMIT 50", (repo_id,)),
                   notice=request.query_params.get("notice", ""))

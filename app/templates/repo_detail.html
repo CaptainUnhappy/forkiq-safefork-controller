@@ -10,6 +10,25 @@
 {% if repo.last_error %}<p id="repo-error" class="notice warn" role="alert">{{ repo.last_error }}</p>{% endif %}
 {% if repo.next_retry_at and repo.enabled %}<p role="status">第 {{ repo.retry_count }}/5 次自动重试预计于 {{ timestamp(repo.next_retry_at | retry_time) }} 开始；队列繁忙时顺延。可点击暂停取消重试。</p>{% endif %}
 {% if repo.status == 'verifying' %}<p role="status">正在等待完整回读推送结果，预计 {{ timestamp(repo.next_retry_at | retry_time) }} 核验。此阶段不重复推送；可暂停取消自动恢复。</p>{% endif %}
+{% if display.conflict %}{% set c = display.conflict %}
+<section class="card conflict-details" id="conflict-details" aria-labelledby="conflict-title">
+  <h2 id="conflict-title">{{ '分支历史冲突' if c.kind == 'branch' else '标签已被改写' }}</h2>
+  <p class="muted">检查快照：{{ timestamp(c.checked_at) }}。这是该次检查的结果，暂停期间不会自动刷新。</p>
+  <dl class="kv">
+    <dt>{{ '冲突分支' if c.kind == 'branch' else '冲突标签' }}</dt><dd><code>{{ c.target_ref }}</code></dd>
+    {% if c.source_ref != c.target_ref %}<dt>对应上游引用</dt><dd><code>{{ c.source_ref }}</code></dd>{% endif %}
+    <dt>你的仓库 SHA</dt><dd><code>{{ c.target_sha }}</code></dd>
+    <dt>上游 SHA</dt><dd><code>{{ c.source_sha }}</code></dd>
+  </dl>
+  {% if c.kind == 'branch' %}
+  <div class="conflict-counts"><span>你的仓库独有提交：<strong>{{ c.target_only if c.target_only is not none else '未能统计' }}</strong></span><span>上游独有提交：<strong>{{ c.source_only if c.source_only is not none else '未能统计' }}</strong></span></div>
+  {% if c.common_ancestor is sameas false %}<p>双方没有共同祖先，无法直接快进。</p>{% elif c.target_only is not none and c.source_only is not none %}<p>{{ '双方历史已分叉，无法直接快进。' if c.target_only and c.source_only else '上游不包含你的仓库已有历史，无法直接快进。' }}</p>{% else %}<p>历史冲突已确认，提交数量未能完整统计；可重新运行只读预览。</p>{% endif %}
+  {% else %}<p>同名标签指向不同对象。提交数量不适用于标签冲突。</p>{% endif %}
+  <p class="field-help">整库同步保持停止，已有历史和标签保留。下方只读预览可更新检查结果，不会自动启用同步。</p>
+</section>
+{% elif repo.last_error and (repo.last_error | protection_notice) %}
+<p class="field-help">这条保护记录未包含完整冲突快照。主分支旧记录不代表当前上游；只读预览可重新检查，已有保护继续生效。</p>
+{% endif %}
 <section class="card">
   <h2>安全同步</h2>
   <p>分支更新仅创建或快进，已有标签不改写。{% if config and config.prune_deleted_branches %}上游已删除的受管分支会安全清理。{% else %}上游删除的引用继续保留。{% endif %}来源变化、冲突或目标 Actions 开启时停止。</p>
@@ -37,6 +56,7 @@
     <dt>显式映射</dt><dd>{% for source, target in config.branch_map.items() %}<div><code>{{ source }}</code> → <code>{{ target }}</code>；旧 {{ source }} 保留</div>{% else %}同名同步{% endfor %}</dd>
     <dt>最近检查</dt><dd>{{ timestamp(repo.last_check_at) }}</dd>
     <dt>最近同步核对</dt><dd>{{ timestamp(repo.last_success_at) }}</dd>
+    <dt>主分支快照时间</dt><dd>{{ timestamp(display.version_snapshot.at) if display.version_snapshot.at else '旧记录未保存快照时间' }} · {{ display.version_snapshot.label }}</dd>
     <dt>服务器副本</dt><dd><code>repositories/{{ config.target_id }}.git</code>（位于持久状态卷，正式同步后建立）</dd>
   </dl>
   {% else %}<p class="notice warn">旧版记录尚未迁移。不要直接恢复，请在离线副本中审核并登记固定身份和映射。</p>{% endif %}

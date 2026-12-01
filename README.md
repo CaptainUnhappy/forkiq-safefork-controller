@@ -133,6 +133,8 @@ docker compose -f compose.yaml -f compose.private.example.yaml up -d
 
 ## 故障处理
 
+历史冲突会保留独立的检查快照：具体分支或标签、双方 SHA、分支双方独有提交数及检查时间。列表中的主分支快照不代表全部引用一致，也不是暂停期间的实时状态；旧记录缺少快照时间时明确提示未记录。统计未完成显示“未能统计”，不会当作 0。重新只读预览可更新详情，诊断信息不能替代同步计划或授权启用；原有历史保护不变。
+
 检查仓库“需关注”状态、事件和最近检查时间；`/healthz` 同时检查 worker 活性和 cgroup v1/v2 进程余量，少于 8 个名额时返回 503 `process_capacity_exhausted`。已存在的配额文件无法读取或数据不完整时，返回 503 `process_capacity_unknown`，Git 同样停写。没有 cgroup PID 配额文件或配置为无限制时，`process_capacity` 为 null，不能视为已验证资源充足。健康状态不证明仓库引用已同步，也不会因管理员主动暂停而报故障。
 
 Git 无法 fork、创建线程或分配运行资源时，明确提示资源不足并停写，不当作网络波动无限重试。检查 `docker stats` 的 PIDS、`docker inspect` 的 Init 和实际僵尸进程；在受控维护中重建带 init 的容器，保留状态卷。重建后仍须先核对来源、权限和目标引用，再运行只读预览并确认恢复。不要用强推、移动标签、清库或重新开启 Actions 来“修复”。

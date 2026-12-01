@@ -192,6 +192,9 @@ class DB:
             conn.execute("ALTER TABLE repositories ADD COLUMN control_epoch INTEGER NOT NULL DEFAULT 0")
         if "push_intent_json" not in columns:
             conn.execute("ALTER TABLE repositories ADD COLUMN push_intent_json TEXT")
+        for name in ("diagnostic_json", "snapshot_at"):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE repositories ADD COLUMN {name} TEXT")
         for table in ("repositories", "creation_jobs"):
             present = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             for name, kind in (("retry_count", "INTEGER NOT NULL DEFAULT 0"), ("next_retry_at", "REAL NOT NULL DEFAULT 0")):

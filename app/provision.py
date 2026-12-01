@@ -4,6 +4,7 @@ import shutil
 import time
 from pathlib import Path
 from .db import utcnow, log_event
+from .diagnostics import encode as encode_diagnostic
 from .engine import parse_repo, app_client_from_settings, client_from_settings, verify_live, RETRY_DELAYS, retry_message
 from .github import AuthError, RateLimited
 from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, PreparationTimeout, process_lock
@@ -206,8 +207,8 @@ def run_jobs(db, client, cancelled=lambda: False, store_type=GitStore):
             plan["checked_at"] = stamp
             check_authority()
             with db.transaction() as conn:
-                changed = conn.execute("UPDATE repositories SET enabled=1,review_required=0,status='synced',last_error=NULL,plan_json=?,upstream_sha=?,fork_sha=?,last_check_at=?,last_success_at=?,updated_at=? WHERE id=? AND control_epoch=0 AND config_json=?",
-                                       (json.dumps(plan, sort_keys=True), plan["source"]["refs/heads/" + cfg["primary"]], plan["source"]["refs/heads/" + cfg["primary"]], stamp, stamp, stamp, job["repo_id"], repo["config_json"]))
+                changed = conn.execute("UPDATE repositories SET enabled=1,review_required=0,status='synced',last_error=NULL,diagnostic_json=NULL,snapshot_at=?,plan_json=?,upstream_sha=?,fork_sha=?,last_check_at=?,last_success_at=?,updated_at=? WHERE id=? AND control_epoch=0 AND config_json=?",
+                                       (stamp, json.dumps(plan, sort_keys=True), plan["source"]["refs/heads/" + cfg["primary"]], plan["source"]["refs/heads/" + cfg["primary"]], stamp, stamp, stamp, job["repo_id"], repo["config_json"]))
                 if changed.rowcount != 1 or cancelled():
                     raise SyncBlocked("任务已暂停，首次结果需重新核对。")
                 conn.execute("INSERT OR REPLACE INTO sync_baselines VALUES(?,?)", (job["repo_id"], json.dumps(plan["source"], sort_keys=True)))
@@ -233,5 +234,7 @@ def run_jobs(db, client, cancelled=lambda: False, store_type=GitStore):
                         return
             db.run("UPDATE creation_jobs SET status='blocked',next_retry_at=0,last_error=?,updated_at=? WHERE id=?", (message, utcnow(), job["id"]))
             if job.get("repo_id"):
-                db.run("UPDATE repositories SET enabled=0,review_required=1,status='needs_attention',last_error=?,last_check_at=? WHERE id=? AND control_epoch=0",
-                       (message, utcnow(), job["repo_id"]))
+                live = db.one("SELECT config_json FROM repositories WHERE id=?", (job["repo_id"],))
+                diagnostic = encode_diagnostic(error, live["config_json"]) if live else None
+                db.run("UPDATE repositories SET enabled=0,review_required=1,status='needs_attention',diagnostic_json=?,last_error=?,last_check_at=? WHERE id=? AND control_epoch=0",
+                       (diagnostic, message, utcnow(), job["repo_id"]))

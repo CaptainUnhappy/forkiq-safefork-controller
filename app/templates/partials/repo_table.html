@@ -11,10 +11,18 @@
         就是网格的契约，不要插入额外子项。 -#}
     <td colspan="2"><div class="repo-pair">
       <div class="pair-name pair-local"><span class="sr-only">fork 仓库：</span><a href="{{ base_path }}/repos/{{ r.id }}">{{ r.full_name }}</a>{{ github_link(r.full_name, '在 GitHub 打开 fork') }}{% if r.upstream_gone %}<span class="tag tag-warn">上游不可用</span>{% endif %}</div>
-      <div class="version-line pair-local">{{ version_chip(r.fork_sha, r.fork_tag, r.fork_commit_at, side='本地', tone=r.fork_tone) }}</div>
+      <div class="version-line pair-local">{{ version_chip(r.version_snapshot.target, none if r.version_snapshot.from_conflict else r.fork_tag, none if r.version_snapshot.from_conflict else r.fork_commit_at, side='本地', tone=r.fork_tone) }}</div>
       <div class="pair-name pair-upstream muted"><span class="sr-only">上游仓库：</span>{{ repo_link(r.upstream_full_name) }}</div>
-      <div class="version-line pair-upstream">{{ version_chip(r.upstream_sha, r.upstream_tag, r.upstream_commit_at, side='上游') }}</div>
-    </div></td>
+      <div class="version-line pair-upstream">{{ version_chip(r.version_snapshot.source, none if r.version_snapshot.from_conflict else r.upstream_tag, none if r.version_snapshot.from_conflict else r.upstream_commit_at, side='上游') }}</div>
+    </div>
+      <div class="repo-snapshot">{{ r.version_snapshot.label }}{% if r.version_snapshot.at %} · {{ timestamp(r.version_snapshot.at) }}{% endif %}{% if r.status != 'synced' %} · 非实时状态{% endif %}</div>
+      {% if r.conflict %}
+      <div class="conflict-summary">
+        {{ '冲突分支' if r.conflict.kind == 'branch' else '冲突标签' }}：<a href="{{ base_path }}/repos/{{ r.id }}#conflict-details"><code>{{ r.conflict.target_ref }}</code></a>
+        {% if r.conflict.kind == 'branch' %}<div>你的仓库独有提交：<strong>{{ r.conflict.target_only if r.conflict.target_only is not none else '未能统计' }}</strong> · 上游独有提交：<strong>{{ r.conflict.source_only if r.conflict.source_only is not none else '未能统计' }}</strong></div>{% endif %}
+      </div>
+      {% endif %}
+    </td>
     <td data-label="版本对比">{{ verdict_chip(r.verdict) }}</td>
     <td data-label="状态">{{ status(r.status, r.last_error, r.upstream_gone) }}
         {% if r.next_retry_at and r.enabled %}<div class="muted">第 {{ r.retry_count }}/5 次重试：{{ timestamp(r.next_retry_at | retry_time) }}</div>{% endif %}

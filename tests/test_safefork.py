@@ -333,6 +333,33 @@ class RealGitTests(unittest.TestCase):
     def store(self):
         return self.Store(self.root, "unused/source", "unused/target")
 
+    def test_conflict_evidence_counts_real_git_without_writing(self):
+        from app.gitstore import HistoryConflict
+        old = self.commit("saved change")
+        self.git(self.source, "push", str(self.target), "main:main")
+        self.git(self.source, "checkout", "--detach", self.a)
+        new = self.commit("different upstream change")
+        self.git(self.source, "branch", "-f", "main", new)
+        gate = Mock()
+        with self.store() as store:
+            with self.assertRaises(HistoryConflict) as caught:
+                synchronize(config(), store, lambda: None, dry_run=False, before_write=gate)
+            detail = caught.exception.detail
+            self.assertEqual((detail["target_only"], detail["source_only"], detail["common_ancestor"]), (1, 1, True))
+            self.assertEqual((detail["target_sha"], detail["source_sha"]), (old, new))
+            self.assertEqual((detail["primary_target"], detail["primary_source"]), (old, new))
+            self.assertTrue(detail["checked_at"].endswith("+00:00"))
+            self.assertEqual(store.refs("target"), {MAIN: old})
+            self.assertFalse(store.archive_path(config()).exists())
+        gate.assert_not_called()
+        self.git(self.source, "checkout", "--orphan", "replacement")
+        unrelated = self.commit("new root")
+        self.git(self.source, "branch", "-f", "main", unrelated)
+        with self.store() as store:
+            with self.assertRaises(HistoryConflict) as caught:
+                synchronize(config(), store, lambda: None, dry_run=True)
+            self.assertEqual((caught.exception.detail["target_only"], caught.exception.detail["source_only"], caught.exception.detail["common_ancestor"]), (2, 1, False))
+
     def _engine_network_recovery(self, applied):
         from app.db import DB, insert_repository
         from app.engine import run_cycle

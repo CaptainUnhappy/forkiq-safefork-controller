@@ -1,7 +1,8 @@
 """One non-destructive synchronization interface for all heads and raw tags."""
 import re
 import time
-from .gitstore import SyncBlocked
+from datetime import datetime, timezone
+from .gitstore import SyncBlocked, HistoryConflict
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\Z")
 SHA = re.compile(r"[a-f0-9]{40}\Z")
@@ -93,6 +94,19 @@ def validate_identity(config, source, target):
             raise SyncBlocked("公开目标的 Fork 来源变化；不会选择替代上游。")
 
 
+def history_conflict(message, store, ref, dest, old, new):
+    detail = {"kind": "tag" if ref.startswith("refs/tags/") else "branch",
+              "source_ref": ref, "target_ref": dest, "source_sha": new, "target_sha": old,
+              "target_only": None, "source_only": None, "common_ancestor": None}
+    if detail["kind"] == "branch":
+        try:
+            detail.update(store.history_difference(old, new))
+        except Exception:
+            # Counting is optional evidence; failure must never relax or replace the guard.
+            pass
+    return HistoryConflict(message, detail)
+
+
 def make_plan(config, source, target, store, managed_refs=None):
     validate_config(config)
     if "refs/heads/" + config["primary"] not in source:
@@ -122,11 +136,11 @@ def make_plan(config, source, target, store, managed_refs=None):
             decision = "equal"
         elif ref.startswith("refs/tags/") and old:
             if preserved.get(ref[len("refs/tags/"):]) != [old, sha]:
-                raise SyncBlocked("标签冲突：" + ref + "；不会移动已有标签。")
+                raise history_conflict("标签冲突：" + ref + "；不会移动已有标签。", store, ref, dest, old, sha)
             decision = "preserved"
         elif old:
             if not store.is_ancestor(old, sha):
-                raise SyncBlocked("不是快进：" + dest + "；保留目标历史，未写入任何引用。")
+                raise history_conflict("不是快进：" + dest + "；保留目标历史，未写入任何引用。", store, ref, dest, old, sha)
             decision = "fast-forward"
         else:
             decision = "create"
@@ -172,9 +186,16 @@ def synchronize(config, store, verify_identity, *, dry_run=True, before_write=la
     store.public_source = config["mode"] in ("public-fork", "standalone-public")
     store.seed_archive(config)
     source, target = store.refs("source"), store.refs("target")
+    snapshot_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     store.fetch("source", source)
     store.fetch("target", target)
-    plan = make_plan(config, source, target, store, managed_refs)
+    try:
+        plan = make_plan(config, source, target, store, managed_refs)
+    except HistoryConflict as error:
+        primary = "refs/heads/" + config["primary"]
+        dest = "refs/heads/" + config.get("branch_map", {}).get(config["primary"], config["primary"])
+        error.detail.update(checked_at=snapshot_at, primary_source=source.get(primary), primary_target=target.get(dest))
+        raise
     expected = {**target, **plan["updates"]}
     plan["archive"] = store.archive_plan(config, expected)
     for ref, sha in plan["deletes"].items():

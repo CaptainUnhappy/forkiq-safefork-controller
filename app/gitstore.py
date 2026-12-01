@@ -19,6 +19,13 @@ class SyncBlocked(RuntimeError):
     """Only credential-free, actionable messages cross this interface."""
 
 
+class HistoryConflict(SyncBlocked):
+    """Display-only evidence. Never a synchronization plan or write authority."""
+    def __init__(self, message, detail):
+        super().__init__(message)
+        self.detail = detail
+
+
 class TransientGitRead(SyncBlocked):
     """A retryable remote read into scratch storage, never a persistent write."""
 
@@ -352,6 +359,14 @@ class GitStore:
     def is_ancestor(self, old, new):
         code, _ = self.run("merge-base", "--is-ancestor", old, new, allowed=(0, 1))
         return code == 0
+
+    def history_difference(self, old, new):
+        _, counts = self.run("rev-list", "--left-right", "--count", old + "..." + new)
+        left, right = map(int, counts.split())
+        if left < 0 or right < 0:
+            raise SyncBlocked("提交差异统计无效。")
+        code, _ = self.run("merge-base", old, new, allowed=(0, 1))
+        return {"target_only": left, "source_only": right, "common_ancestor": code == 0}
 
     def files(self, sha):
         _, value = self.run("ls-tree", "-r", "--name-only", "-z", sha)

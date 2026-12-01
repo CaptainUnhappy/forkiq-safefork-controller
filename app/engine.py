@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from .db import DB, insert_repository, log_event, utcnow
 from .errors import failure_summary
+from .diagnostics import encode as encode_diagnostic
 from .github import AuthError, GitHub
 from .gitstore import GitStore, SyncBlocked, RemoteReadUnavailable, PreparationTimeout, process_lock
 from .safefork import repo_name, synchronize, validate_config, validate_identity
@@ -173,10 +174,10 @@ def run_cycle(db, client, store_type=GitStore, cancelled=lambda: False, only_req
                 plan["checked_at"] = stamp
                 with db.transaction() as conn:
                     changed = conn.execute("UPDATE repositories SET plan_json=?,fork_sha=?,upstream_sha=?,last_check_at=?,"
-                       "last_success_at=?,last_error=NULL,review_required=0,enabled=?,status=?,updated_at=?,retry_count=0,next_retry_at=0,push_intent_json=NULL "
+                       "last_success_at=?,last_error=NULL,review_required=0,enabled=?,status=?,updated_at=?,snapshot_at=?,diagnostic_json=NULL,retry_count=0,next_retry_at=0,push_intent_json=NULL "
                        "WHERE id=? AND control_epoch=? AND config_json=?",
                        (json.dumps(plan, sort_keys=True), target_refs.get(dest), plan["source"].get(primary), stamp,
-                        row["last_success_at"] if dry else stamp, enabled, "synced" if enabled else "paused", stamp,
+                        row["last_success_at"] if dry else stamp, enabled, "synced" if enabled else "paused", stamp, stamp,
                         row["id"], row["control_epoch"], row["config_json"]))
                     if changed.rowcount == 1 and not dry and config.get("prune_deleted_branches"):
                         conn.execute("INSERT OR REPLACE INTO sync_baselines VALUES(?,?)", (row["id"], json.dumps(plan["source"], sort_keys=True)))
@@ -206,8 +207,8 @@ def run_cycle(db, client, store_type=GitStore, cancelled=lambda: False, only_req
                                 continue
                     message = str(error) + " 自动重试已耗尽或同步授权已变化，已暂停；请预览核对后恢复。"
                 db.run("UPDATE repositories SET enabled=0,review_required=1,status='needs_attention',"
-                       "next_retry_at=0,push_intent_json=NULL,plan_json=NULL,last_error=?,last_check_at=?,updated_at=? WHERE id=? AND control_epoch=?",
-                       (message, utcnow(), utcnow(), row["id"], row["control_epoch"]))
+                       "next_retry_at=0,push_intent_json=NULL,plan_json=NULL,diagnostic_json=?,last_error=?,last_check_at=?,updated_at=? WHERE id=? AND control_epoch=?",
+                       (encode_diagnostic(error, row["config_json"]), message, utcnow(), utcnow(), row["id"], row["control_epoch"]))
                 log_event(db, row["id"], "blocked", message)
 
 

@@ -127,7 +127,7 @@ def reconcile(db, row, client, store_type=GitStore, cancelled=lambda: False):
                 if cancelled():
                     return
                 _change(db, row, dict(enabled=1, review_required=0, status="synced", push_intent_json=None,
-                    next_retry_at=0, retry_count=0, last_error=None, plan_json=json.dumps(plan, sort_keys=True),
+                    next_retry_at=0, retry_count=0, last_error=None, diagnostic_json=None, snapshot_at=stamp, plan_json=json.dumps(plan, sort_keys=True),
                     fork_sha=actual.get(dest), upstream_sha=plan["source"].get("refs/heads/" + config["primary"]),
                     last_check_at=stamp, last_success_at=stamp, updated_at=stamp),
                     "完整回读确认上次推送已成功；未重复推送，已恢复自动检查。", "synced", require_connection=linked)
